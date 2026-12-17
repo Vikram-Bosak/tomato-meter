@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en" data-active-phase="focus">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Tomato Meter — Deep-work Pomodoro timer tailored for developers and content creators. Supports 25/5, 45/15, 60m, and 90m ultradian focus blocks.">
+  <meta name="theme-color" content="#0d1016">
+  <title>Tomato Meter — Deep-Work Focus Timer</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#timer-stage">Skip to timer</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 64 64" width="32" height="32" aria-hidden="true">
+          <rect width="64" height="64" rx="16" fill="#1d2430"/>
+          <path d="M32 13c-2-4-7-5-10-3 3 2 5 4 6 6-4-1-8 0-11 3 4 1 7 2 9 4 2-2 4-3 6-3s4 1 6 3c2-2 5-3 9-4-3-3-7-4-11-3 1-2 3-4 6-6-3-2-8-1-10 3z" fill="#2dd49b"/>
+          <circle cx="32" cy="37" r="19" fill="#ff5c4d"/>
+          <path d="M22 28a12 12 0 0 1 10-5" fill="none" stroke="#ffd2cc" stroke-width="3" stroke-linecap="round" opacity="0.65"/>
+          <path d="M32 27v11l7 4" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">Tomato Meter</span>
+          <span class="brand-tagline">Creator &amp; Dev Deep-Work Timer</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button
+          type="button"
+          class="icon-btn"
+          data-action="toggle-mute"
+          aria-pressed="false"
+          aria-label="Mute completion chime (M)"
+          title="Mute completion chime (M)"
+        >
+          <svg class="icon-svg icon-sound-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg class="icon-svg icon-sound-off" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+          <span class="btn-label-sm" data-mute-label>Sound On</span>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          data-action="test-chime"
+          aria-label="Play test chime"
+          title="Test synthesized chime"
+        >
+          <svg class="icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+          </svg>
+          <span class="btn-label-sm">Test</span>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          data-action="enable-notifications"
+          aria-label="Enable browser notifications"
+          title="Enable desktop alerts"
+          hidden
+        >
+          <svg class="icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 17H2a3 3 0 0 0 3-3V9a7 7 0 0 1 14 0v5a3 3 0 0 0 3 3zm-8.27 4a2 2 0 0 1-3.46 0"></path>
+          </svg>
+          <span class="btn-label-sm" data-notify-label>Alerts</span>
+        </button>
+
+        <button
+          type="button"
+          class="icon-btn"
+          data-action="toggle-shortcuts"
+          aria-expanded="false"
+          aria-controls="shortcuts-panel"
+          aria-label="Keyboard shortcuts (?)"
+          title="Keyboard shortcuts (?)"
+        >
+          <span class="kbd-icon" aria-hidden="true">?</span>
+          <span class="btn-label-sm">Keys</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-main">
+    <div class="workspace-grid">
+      <!-- Primary Timer Stage -->
+      <section id="timer-stage" class="card timer-card" aria-label="Deep-Work Timer">
+        <div class="timer-top-row">
+          <div class="phase-tabs" role="tablist" aria-label="Timer phase">
+            <button
+              type="button"
+              role="tab"
+              class="phase-tab is-active"
+              data-phase="focus"
+              aria-selected="true"
+            >
+              Focus
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="phase-tab"
+              data-phase="break"
+              aria-selected="false"
+            >
+              Break
+            </button>
+          </div>
+
+          <span
+            class="status-pill"
+            data-timer-status="idle"
+            aria-label="Timer status"
+          >Idle</span>
+        </div>
+
+        <div class="preset-grid" role="group" aria-label="Focus duration presets">
+          <button
+            type="button"
+            class="preset-btn is-active"
+            data-preset="25"
+            aria-pressed="true"
+          >
+            <span class="preset-time">25/5</span>
+            <span class="preset-meta">Classic</span>
+          </button>
+          <button
+            type="button"
+            class="preset-btn"
+            data-preset="45"
+            aria-pressed="false"
+          >
+            <span class="preset-time">45/15</span>
+            <span class="preset-meta">Flow Block</span>
+          </button>
+          <button
+            type="button"
+            class="preset-btn"
+            data-preset="60"
+            aria-pressed="false"
+          >
+            <span class="preset-time">60m</span>
+            <span class="preset-meta">Deep Sprint</span>
+          </button>
+          <button
+            type="button"
+            class="preset-btn"
+            data-preset="90"
+            aria-pressed="false"
+          >
+            <span class="preset-time">90m</span>
+            <span class="preset-meta">Ultradian</span>
+          </button>
+        </div>
+
+        <div class="preset-subbar">
+          <span class="preset-cadence" data-cadence-label>25m Focus · 5m Break</span>
+          <div class="break-override" data-break-options hidden>
+            <span class="break-override-label">Break:</span>
+            <button type="button" class="mini-pill" data-break-minutes="10">10m</button>
+            <button type="button" class="mini-pill" data-break-minutes="15">15m</button>
+            <button type="button" class="mini-pill" data-break-minutes="20">20m</button>
+            <button type="button" class="mini-pill" data-break-minutes="30">30m</button>
+          </div>
+        </div>
+
+        <div class="completion-banner" data-completion-banner hidden role="status" aria-live="polite">
+          <span data-completion-message></span>
+          <button type="button" class="banner-dismiss" data-action="dismiss-banner" aria-label="Dismiss notice">&times;</button>
+        </div>
+
+        <div class="ring-stage">
+          <div class="ring-wrap">
+            <svg class="progress-ring" viewBox="0 0 240 240" width="240" height="240" aria-hidden="true">
+              <circle class="ring-track" cx="120" cy="120" r="106"></circle>
+              <circle
+                class="ring-progress"
+                data-progress-ring
+                cx="120"
+                cy="120"
+                r="106"
+                stroke-dasharray="666.02"
+                stroke-dashoffset="0"
+              ></circle>
+            </svg>
+            <div class="ring-center">
+              <span class="phase-kicker" data-phase-kicker>FOCUS BLOCK</span>
+              <div
+                class="timer-readout"
+                role="timer"
+                aria-live="off"
+                data-timer-display
+              >25:00</div>
+              <div class="active-context">
+                <span class="track-chip" data-active-track-badge>Websites</span>
+                <span class="intention-chip" data-intention-preview>Set a concrete deliverable</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="primary-controls">
+          <button
+            type="button"
+            class="btn-primary"
+            data-action="start-pause"
+            aria-pressed="false"
+          >Start</button>
+          <button
+            type="button"
+            class="btn-secondary"
+            data-action="reset"
+          >Reset</button>
+          <button
+            type="button"
+            class="btn-secondary"
+            data-action="switch-phase"
+          >Switch to Break</button>
+        </div>
+
+        <div class="timer-footer-bar">
+          <div class="cycle-group" aria-label="4-session cycle progress">
+            <span class="cycle-label">Cycle</span>
+            <div class="cycle-dots" data-cycle-dots>
+              <span class="cycle-dot" data-dot-index="0"></span>
+              <span class="cycle-dot" data-dot-index="1"></span>
+              <span class="cycle-dot" data-dot-index="2"></span>
+              <span class="cycle-dot" data-dot-index="3"></span>
+            </div>
+          </div>
+
+          <label class="toggle-label">
+            <input type="checkbox" data-setting="autoStart">
+            <span>Auto-start next</span>
+          </label>
+        </div>
+
+        <div class="sr-only" aria-live="polite" data-live-region></div>
+        <span
+          class="sr-only"
+          data-last-completed-phase=""
+          aria-hidden="true"
+        ></span>
+      </section>
+
+      <!-- Creator & Developer Deep-Work Workbench -->
+      <section class="card workbench-card" aria-label="Creator and Developer Workbench">
+        <div class="stats-strip">
+          <div class="stat-box">
+            <span class="stat-value" data-completed-count>0</span>
+            <span class="stat-label">Sessions Today</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-value"><span data-completed-minutes>0</span>m</span>
+            <span class="stat-label">Deep Minutes</span>
+          </div>
+          <div class="stat-box stat-box-action">
+            <button
+              type="button"
+              class="text-btn"
+              data-action="reset-stats"
+              title="Reset today's completed counters"
+            >Reset Stats</button>
+          </div>
+        </div>
+
+        <div class="workbench-block">
+          <div class="block-header">
+            <h2 class="block-title">Project Track</h2>
+            <span class="block-hint">Tag active domain</span>
+          </div>
+          <div class="track-grid" role="group" aria-label="Project track">
+            <button type="button" class="track-btn is-active" data-track="Websites" aria-pressed="true">Websites</button>
+            <button type="button" class="track-btn" data-track="Chrome Extensions" aria-pressed="false">Chrome Extensions</button>
+            <button type="button" class="track-btn" data-track="AI Agents" aria-pressed="false">AI Agents</button>
+            <button type="button" class="track-btn" data-track="Content Creation" aria-pressed="false">Content Creation</button>
+          </div>
+        </div>
+
+        <div class="workbench-block">
+          <label class="block-header" for="session-intention">
+            <span class="block-title">Session Intention</span>
+            <span class="block-hint">1 deliverable (&le;120 chars)</span>
+          </label>
+          <input
+            id="session-intention"
+            type="text"
+            class="text-input"
+            data-intention-input
+            maxlength="120"
+            placeholder="e.g., Ship MV3 service worker or record agent demo..."
+            autocomplete="off"
+          >
+        </div>
+
+        <div class="workbench-block distraction-block">
+          <div class="block-header">
+            <h2 class="block-title">Distraction Park <span class="count-badge" data-distraction-count>0</span></h2>
+            <span class="block-hint">Record &rarr; Postpone &rarr; Continue</span>
+          </div>
+
+          <form class="distraction-form" data-distraction-form>
+            <input
+              type="text"
+              class="text-input"
+              data-distraction-input
+              maxlength="140"
+              placeholder="Park an urge or interruption without breaking flow..."
+              aria-label="Park a distraction or interruption"
+              autocomplete="off"
+            >
+            <button type="submit" class="btn-add">Park</button>
+          </form>
+
+          <ul class="distraction-list" data-distraction-list aria-label="Parked distractions"></ul>
+
+          <div class="distraction-actions" data-distraction-actions hidden>
+            <button type="button" class="text-btn" data-action="clear-done-distractions">Clear Done</button>
+            <button type="button" class="text-btn" data-action="clear-all-distractions">Clear All</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Science-Backed Workflow Guide -->
+    <section class="card guide-section" aria-labelledby="guide-heading">
+      <div class="guide-header">
+        <div>
+          <h2 id="guide-heading" class="guide-title">Deep-Work Protocol Guide</h2>
+          <p class="guide-subtitle">Match your block length to cognitive ramp-up, then protect true off-screen recovery.</p>
+        </div>
+        <div class="shortcut-strip" aria-label="Keyboard shortcuts summary">
+          <span><kbd>Space</kbd> Start/Pause</span>
+          <span><kbd>R</kbd> Reset</span>
+          <span><kbd>P</kbd> Phase</span>
+          <span><kbd>1</kbd>-<kbd>4</kbd> Presets</span>
+          <span><kbd>M</kbd> Mute</span>
+        </div>
+      </div>
+
+      <div class="guide-grid">
+        <article class="guide-card">
+          <div class="guide-card-top">
+            <span class="guide-badge">25 / 5</span>
+            <h3>Classic Sprint</h3>
+          </div>
+          <p><strong>Cirillo Method:</strong> Breaks procrastination inertia and handles PR triage, small bug fixes, inbox batching, and quick content edits. Take a 15–30m long break after 4 cycles.</p>
+        </article>
+
+        <article class="guide-card">
+          <div class="guide-card-top">
+            <span class="guide-badge">45 / 15</span>
+            <h3>Creator &amp; Feature Flow</h3>
+          </div>
+          <p><strong>Sustained Flow:</strong> Overcomes the ~15m developer context-loading tax. Ideal for Chrome extension modules, CSS layouts, API wiring, and scripting or video cutting.</p>
+        </article>
+
+        <article class="guide-card">
+          <div class="guide-card-top">
+            <span class="guide-badge">60 / 15</span>
+            <h3>Deep Architecture</h3>
+          </div>
+          <p><strong>Protected Sprint:</strong> Guards complex multi-file debugging, AI agent prompt/tool pipelines, and system architecture before fatigue spikes error rates. Toggle 10m or 15m recovery.</p>
+        </article>
+
+        <article class="guide-card">
+          <div class="guide-card-top">
+            <span class="guide-badge">90 / 20</span>
+            <h3>Ultradian Block</h3>
+          </div>
+          <p><strong>Kleitman BRAC:</strong> Aligns with the brain's 90-minute peak alertness wave. Best for full agent orchestration or deep production—pair with a true 20–30m screen-free break.</p>
+        </article>
+      </div>
+
+      <div class="cirillo-rules">
+        <div class="rule-item">
+          <strong>Internal Urges:</strong> Don't switch tabs to "quickly check" docs or Slack—capture it in <em>Distraction Park</em> and return immediately.
+        </div>
+        <div class="rule-item">
+          <strong>External Interruptions:</strong> Use <em>Inform &rarr; Negotiate &rarr; Schedule &rarr; Call Back</em> during your break window.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div
+    id="shortcuts-panel"
+    class="modal-backdrop"
+    data-shortcuts-panel
+    hidden
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="shortcuts-title"
+  >
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="shortcuts-title">Keyboard Shortcuts</h2>
+        <button type="button" class="icon-btn" data-action="close-shortcuts" aria-label="Close shortcuts">&times;</button>
+      </div>
+      <ul class="shortcut-list">
+        <li><span>Start / Pause / Resume</span><kbd>Space</kbd></li>
+        <li><span>Reset current phase</span><kbd>R</kbd></li>
+        <li><span>Switch Focus &harr; Break</span><kbd>P</kbd></li>
+        <li><span>Preset 25/5 Classic</span><kbd>1</kbd></li>
+        <li><span>Preset 45/15 Flow</span><kbd>2</kbd></li>
+        <li><span>Preset 60m Deep Sprint</span><kbd>3</kbd></li>
+        <li><span>Preset 90m Ultradian</span><kbd>4</kbd></li>
+        <li><span>Mute / Unmute chime</span><kbd>M</kbd></li>
+        <li><span>Toggle this guide</span><kbd>?</kbd></li>
+      </ul>
+      <p class="modal-note">Shortcuts are automatically paused while typing in Session Intention or Distraction Park.</p>
+    </div>
+  </div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
