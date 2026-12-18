@@ -9,7 +9,7 @@
   var DEFAULT_ALARM_SOUND = 'classic-alarm';
   var DEFAULT_ALARM_VOLUME = 85;
   var ALARM_CYCLE_INTERVAL_MS = 2000;
-  var ALARM_MAX_CYCLES = 6;
+  var ALARM_DURATION_MS = 30000;
   var RING_RADIUS = 106;
   var RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
   var DEFAULT_TITLE = 'Tomato Meter — Deep-Work Focus Timer';
@@ -60,7 +60,6 @@
       muted: false,
       alarmSound: DEFAULT_ALARM_SOUND,
       alarmVolume: DEFAULT_ALARM_VOLUME,
-      loopAlarm: false,
       alarmRinging: false,
       alarmPreviewing: false
     };
@@ -126,7 +125,6 @@
       if (typeof parsed.alarmVolume === 'number' && isFinite(parsed.alarmVolume)) {
         defaults.alarmVolume = Math.min(100, Math.max(10, Math.round(parsed.alarmVolume / 5) * 5));
       }
-      defaults.loopAlarm = Boolean(parsed.loopAlarm);
       defaults.distractions = sanitizeDistractions(parsed.distractions);
 
       var today = getLocalDateKey();
@@ -163,6 +161,9 @@
   var activeAudioNodes = [];
   var alarmIntervalId = null;
   var alarmPreviewTimeoutId = null;
+  var alarmAutoStopTimeoutId = null;
+  var alarmCountdownIntervalId = null;
+  var alarmStopTimeMs = null;
   var alarmPlaybackGeneration = 0;
   var lastFocusedBeforeModal = null;
 
@@ -183,8 +184,7 @@
         distractions: state.distractions,
         muted: state.muted,
         alarmSound: state.alarmSound,
-        alarmVolume: state.alarmVolume,
-        loopAlarm: state.loopAlarm
+        alarmVolume: state.alarmVolume
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch (_) {
@@ -249,7 +249,7 @@
     previewAlarmBtn: document.querySelector('[data-action="preview-alarm"]'),
     alarmVolumeSlider: document.querySelector('[data-alarm-volume]'),
     volumeValue: document.querySelector('[data-volume-value]'),
-    loopAlarmToggle: document.querySelector('[data-setting="loopAlarm"]'),
+    alarmDurationTag: document.querySelector('[data-alarm-duration-tag]'),
     notifyBtn: document.querySelector('[data-action="enable-notifications"]'),
     notifyLabel: document.querySelector('[data-notify-label]'),
     shortcutsBtn: document.querySelector('[data-action="toggle-shortcuts"]'),
@@ -502,8 +502,14 @@
     if (dom.volumeValue) {
       dom.volumeValue.textContent = state.alarmVolume + '%';
     }
-    if (dom.loopAlarmToggle) {
-      dom.loopAlarmToggle.checked = state.loopAlarm;
+    if (dom.alarmDurationTag) {
+      dom.alarmDurationTag.classList.toggle('is-ringing', state.alarmRinging);
+      if (state.alarmRinging && alarmStopTimeMs !== null) {
+        var secsLeft = Math.max(0, Math.ceil((alarmStopTimeMs - Date.now()) / 1000));
+        dom.alarmDurationTag.textContent = secsLeft + 's left';
+      } else {
+        dom.alarmDurationTag.textContent = '30s auto-stop';
+      }
     }
     if (dom.previewAlarmBtn) {
       var activePlay = state.alarmPreviewing || state.alarmRinging;
@@ -526,6 +532,15 @@
       window.clearTimeout(alarmPreviewTimeoutId);
       alarmPreviewTimeoutId = null;
     }
+    if (alarmAutoStopTimeoutId !== null) {
+      window.clearTimeout(alarmAutoStopTimeoutId);
+      alarmAutoStopTimeoutId = null;
+    }
+    if (alarmCountdownIntervalId !== null) {
+      window.clearInterval(alarmCountdownIntervalId);
+      alarmCountdownIntervalId = null;
+    }
+    alarmStopTimeMs = null;
     stopActiveAudioNodes();
     state.alarmRinging = false;
     state.alarmPreviewing = false;
@@ -536,23 +551,39 @@
     if (state.muted) return;
     stopAlarm();
     var generation = alarmPlaybackGeneration;
+    alarmStopTimeMs = Date.now() + ALARM_DURATION_MS;
     state.alarmRinging = true;
     state.alarmPreviewing = false;
     renderAlarmUI();
 
-    var cyclesPlayed = 1;
     playAlarmCycle(state.alarmSound, generation);
+
+    alarmAutoStopTimeoutId = window.setTimeout(function () {
+      if (generation === alarmPlaybackGeneration) {
+        stopAlarm();
+      }
+    }, ALARM_DURATION_MS);
+
+    alarmCountdownIntervalId = window.setInterval(function () {
+      if (generation !== alarmPlaybackGeneration || !state.alarmRinging) return;
+      if (alarmStopTimeMs !== null && Date.now() >= alarmStopTimeMs) {
+        stopAlarm();
+        return;
+      }
+      renderAlarmUI();
+    }, 500);
 
     alarmIntervalId = window.setInterval(function () {
       if (generation !== alarmPlaybackGeneration || state.muted) {
         stopAlarm();
         return;
       }
-      if (!state.loopAlarm && cyclesPlayed >= ALARM_MAX_CYCLES) {
-        stopAlarm();
+      if (alarmStopTimeMs !== null && Date.now() >= alarmStopTimeMs - 400) {
+        if (Date.now() >= alarmStopTimeMs) {
+          stopAlarm();
+        }
         return;
       }
-      cyclesPlayed += 1;
       playAlarmCycle(state.alarmSound, generation);
     }, ALARM_CYCLE_INTERVAL_MS);
   }
@@ -1252,13 +1283,6 @@
     });
   }
 
-  if (dom.loopAlarmToggle) {
-    dom.loopAlarmToggle.addEventListener('change', function () {
-      state.loopAlarm = Boolean(this.checked);
-      saveState();
-    });
-  }
-
   if (dom.notifyBtn) {
     dom.notifyBtn.addEventListener('click', function () {
       try {
@@ -1292,8 +1316,13 @@
   }
 
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && state.status === 'running') {
-      tick();
+    if (!document.hidden) {
+      if (state.alarmRinging && alarmStopTimeMs !== null && Date.now() >= alarmStopTimeMs) {
+        stopAlarm();
+      }
+      if (state.status === 'running') {
+        tick();
+      }
     }
   });
 
