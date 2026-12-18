@@ -34,8 +34,8 @@
           class="icon-btn"
           data-action="toggle-mute"
           aria-pressed="false"
-          aria-label="Mute completion chime (M)"
-          title="Mute completion chime (M)"
+          aria-label="Mute alarm sound (M)"
+          title="Mute alarm sound (M)"
         >
           <svg class="icon-svg icon-sound-on" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -54,8 +54,8 @@
           type="button"
           class="icon-btn"
           data-action="test-chime"
-          aria-label="Play test chime"
-          title="Test synthesized chime"
+          aria-label="Preview selected alarm sound"
+          title="Preview selected alarm sound"
         >
           <svg class="icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
@@ -179,7 +179,10 @@
 
         <div class="completion-banner" data-completion-banner hidden role="status" aria-live="polite">
           <span data-completion-message></span>
-          <button type="button" class="banner-dismiss" data-action="dismiss-banner" aria-label="Dismiss notice">&times;</button>
+          <div class="banner-actions">
+            <button type="button" class="btn-stop-alarm" data-action="stop-alarm" hidden>Stop Alarm</button>
+            <button type="button" class="banner-dismiss" data-action="dismiss-banner" aria-label="Dismiss notice">&times;</button>
+          </div>
         </div>
 
         <div class="ring-stage">
@@ -246,6 +249,51 @@
             <input type="checkbox" data-setting="autoStart">
             <span>Auto-start next</span>
           </label>
+        </div>
+
+        <div class="alarm-bar" aria-label="Alarm ringtone and volume">
+          <div class="alarm-select-wrap">
+            <label class="alarm-label" for="alarm-sound-select">Alarm</label>
+            <select
+              id="alarm-sound-select"
+              class="alarm-select"
+              data-alarm-select
+              aria-label="Alarm ringtone"
+            >
+              <option value="classic-alarm">Classic Alarm Clock</option>
+              <option value="digital-beep">Digital Beep-Beep</option>
+              <option value="bell-chime">Bright Desk Bell</option>
+              <option value="zen-gong">Deep Zen Gong</option>
+              <option value="marimba-rise">Upbeat Melody</option>
+              <option value="radar-pulse">Urgent Radar</option>
+            </select>
+            <button
+              type="button"
+              class="btn-alarm-preview"
+              data-action="preview-alarm"
+              aria-label="Preview selected alarm ringtone"
+            >Preview</button>
+          </div>
+
+          <div class="alarm-volume-wrap">
+            <label class="alarm-label" for="alarm-volume-slider">Vol</label>
+            <input
+              id="alarm-volume-slider"
+              type="range"
+              class="volume-slider"
+              data-alarm-volume
+              min="10"
+              max="100"
+              step="5"
+              value="85"
+              aria-label="Alarm volume"
+            >
+            <span class="volume-value" data-volume-value>85%</span>
+            <label class="toggle-label alarm-loop-toggle" title="Keep ringing until stopped">
+              <input type="checkbox" data-setting="loopAlarm">
+              <span>Loop</span>
+            </label>
+          </div>
         </div>
 
         <div class="sr-only" aria-live="polite" data-live-region></div>

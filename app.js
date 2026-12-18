@@ -5,6 +5,11 @@
   var VALID_PRESETS = [25, 45, 60, 90];
   var VALID_PHASES = ['focus', 'break'];
   var VALID_TRACKS = ['Websites', 'Chrome Extensions', 'AI Agents', 'Content Creation'];
+  var VALID_ALARM_SOUNDS = ['classic-alarm', 'digital-beep', 'bell-chime', 'zen-gong', 'marimba-rise', 'radar-pulse'];
+  var DEFAULT_ALARM_SOUND = 'classic-alarm';
+  var DEFAULT_ALARM_VOLUME = 85;
+  var ALARM_CYCLE_INTERVAL_MS = 2000;
+  var ALARM_MAX_CYCLES = 6;
   var RING_RADIUS = 106;
   var RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
   var DEFAULT_TITLE = 'Tomato Meter — Deep-Work Focus Timer';
@@ -52,7 +57,12 @@
       track: 'Websites',
       intention: '',
       distractions: [],
-      muted: false
+      muted: false,
+      alarmSound: DEFAULT_ALARM_SOUND,
+      alarmVolume: DEFAULT_ALARM_VOLUME,
+      loopAlarm: false,
+      alarmRinging: false,
+      alarmPreviewing: false
     };
   }
 
@@ -110,6 +120,13 @@
       }
       defaults.autoStartNext = Boolean(parsed.autoStartNext);
       defaults.muted = Boolean(parsed.muted);
+      if (VALID_ALARM_SOUNDS.indexOf(parsed.alarmSound) !== -1) {
+        defaults.alarmSound = parsed.alarmSound;
+      }
+      if (typeof parsed.alarmVolume === 'number' && isFinite(parsed.alarmVolume)) {
+        defaults.alarmVolume = Math.min(100, Math.max(10, Math.round(parsed.alarmVolume / 5) * 5));
+      }
+      defaults.loopAlarm = Boolean(parsed.loopAlarm);
       defaults.distractions = sanitizeDistractions(parsed.distractions);
 
       var today = getLocalDateKey();
@@ -141,6 +158,12 @@
   var intervalId = null;
   var isCompleting = false;
   var audioCtx = null;
+  var masterGain = null;
+  var compressorNode = null;
+  var activeAudioNodes = [];
+  var alarmIntervalId = null;
+  var alarmPreviewTimeoutId = null;
+  var alarmPlaybackGeneration = 0;
   var lastFocusedBeforeModal = null;
 
   function saveState() {
@@ -158,7 +181,10 @@
         track: state.track,
         intention: state.intention,
         distractions: state.distractions,
-        muted: state.muted
+        muted: state.muted,
+        alarmSound: state.alarmSound,
+        alarmVolume: state.alarmVolume,
+        loopAlarm: state.loopAlarm
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch (_) {
@@ -179,6 +205,7 @@
   // DOM References
   var dom = {
     root: document.documentElement,
+    timerCard: document.querySelector('.timer-card'),
     phaseTabs: document.querySelectorAll('[data-phase]'),
     presetBtns: document.querySelectorAll('[data-preset]'),
     cadenceLabel: document.querySelector('[data-cadence-label]'),
@@ -197,6 +224,7 @@
     autoStartToggle: document.querySelector('[data-setting="autoStart"]'),
     completionBanner: document.querySelector('[data-completion-banner]'),
     completionMessage: document.querySelector('[data-completion-message]'),
+    stopAlarmBtn: document.querySelector('[data-action="stop-alarm"]'),
     dismissBannerBtn: document.querySelector('[data-action="dismiss-banner"]'),
     liveRegion: document.querySelector('[data-live-region]'),
     lastCompletedPhase: document.querySelector('[data-last-completed-phase]'),
@@ -217,6 +245,11 @@
     soundOnIcon: document.querySelector('.icon-sound-on'),
     soundOffIcon: document.querySelector('.icon-sound-off'),
     testChimeBtn: document.querySelector('[data-action="test-chime"]'),
+    alarmSelect: document.querySelector('[data-alarm-select]'),
+    previewAlarmBtn: document.querySelector('[data-action="preview-alarm"]'),
+    alarmVolumeSlider: document.querySelector('[data-alarm-volume]'),
+    volumeValue: document.querySelector('[data-volume-value]'),
+    loopAlarmToggle: document.querySelector('[data-setting="loopAlarm"]'),
     notifyBtn: document.querySelector('[data-action="enable-notifications"]'),
     notifyLabel: document.querySelector('[data-notify-label]'),
     shortcutsBtn: document.querySelector('[data-action="toggle-shortcuts"]'),
@@ -224,16 +257,34 @@
     closeShortcutsBtn: document.querySelector('[data-action="close-shortcuts"]')
   };
 
-  // Web Audio Chime (lazy, headless-safe)
-  function unlockAudio() {
+  // Web Audio Multi-Ringtone Alarm Synthesizer (lazy, headless-safe)
+  function getEffectiveVolumeGain() {
+    return Math.min(1, Math.max(0.1, state.alarmVolume / 100));
+  }
+
+  function ensureAudioGraph() {
     try {
       var AudioCtor = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtor) return null;
       if (!audioCtx) {
         audioCtx = new AudioCtor();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.setValueAtTime(getEffectiveVolumeGain(), audioCtx.currentTime);
+        if (typeof audioCtx.createDynamicsCompressor === 'function') {
+          compressorNode = audioCtx.createDynamicsCompressor();
+          compressorNode.threshold.setValueAtTime(-14, audioCtx.currentTime);
+          compressorNode.knee.setValueAtTime(12, audioCtx.currentTime);
+          compressorNode.ratio.setValueAtTime(6, audioCtx.currentTime);
+          compressorNode.attack.setValueAtTime(0.003, audioCtx.currentTime);
+          compressorNode.release.setValueAtTime(0.15, audioCtx.currentTime);
+          masterGain.connect(compressorNode);
+          compressorNode.connect(audioCtx.destination);
+        } else {
+          masterGain.connect(audioCtx.destination);
+        }
       }
-      if (audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-        Promise.resolve(audioCtx.resume()).catch(function () {});
+      if (masterGain && audioCtx) {
+        masterGain.gain.setValueAtTime(getEffectiveVolumeGain(), audioCtx.currentTime);
       }
       return audioCtx;
     } catch (_) {
@@ -241,30 +292,289 @@
     }
   }
 
-  function playChime(force) {
-    if (state.muted && !force) return;
+  function unlockAudio() {
     try {
-      var ctx = unlockAudio();
-      if (!ctx) return;
-      var now = ctx.currentTime;
-      var notes = [523.25, 659.25, 783.99];
+      var ctx = ensureAudioGraph();
+      if (!ctx) return null;
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        Promise.resolve(ctx.resume()).catch(function () {});
+      }
+      return ctx;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function stopActiveAudioNodes() {
+    for (var i = 0; i < activeAudioNodes.length; i++) {
+      var node = activeAudioNodes[i];
+      try {
+        if (node.osc && typeof node.osc.stop === 'function') {
+          node.osc.stop();
+        }
+      } catch (_) {}
+      try {
+        if (node.gain && typeof node.gain.disconnect === 'function') {
+          node.gain.disconnect();
+        }
+      } catch (_) {}
+    }
+    activeAudioNodes = [];
+  }
+
+  function scheduleTone(ctx, startAt, freq, duration, opts) {
+    if (!ctx || !masterGain) return;
+    var options = opts || {};
+    var osc = ctx.createOscillator();
+    var gain = ctx.createGain();
+    var peak = typeof options.gain === 'number' ? options.gain : 0.45;
+    var attack = typeof options.attack === 'number' ? options.attack : 0.008;
+
+    osc.type = options.type || 'sine';
+    osc.frequency.setValueAtTime(freq, startAt);
+    if (typeof options.endFreq === 'number') {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, options.endFreq), startAt + duration);
+    }
+
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.linearRampToValueAtTime(peak, startAt + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+
+    if (typeof options.filterFreq === 'number' && typeof ctx.createBiquadFilter === 'function') {
+      var filter = ctx.createBiquadFilter();
+      filter.type = options.filterType || 'lowpass';
+      filter.frequency.setValueAtTime(options.filterFreq, startAt);
+      osc.connect(filter);
+      filter.connect(gain);
+    } else {
+      osc.connect(gain);
+    }
+
+    gain.connect(masterGain);
+
+    var entry = { osc: osc, gain: gain };
+    activeAudioNodes.push(entry);
+    osc.onended = function () {
+      var idx = activeAudioNodes.indexOf(entry);
+      if (idx !== -1) activeAudioNodes.splice(idx, 1);
+      try { gain.disconnect(); } catch (_) {}
+    };
+
+    osc.start(startAt);
+    osc.stop(startAt + duration + 0.02);
+  }
+
+  var ALARM_PATTERN_BUILDERS = {
+    'classic-alarm': function (ctx, now) {
+      // Twin-bell alarm clock hammer bursts: ring-ring-ring-ring, pause, ring-ring-ring-ring
+      var bursts = [0, 0.78];
+      for (var b = 0; b < bursts.length; b++) {
+        var base = now + bursts[b];
+        for (var p = 0; p < 6; p++) {
+          var t = base + p * 0.09;
+          var freq = p % 2 === 0 ? 987.77 : 1318.51;
+          scheduleTone(ctx, t, freq, 0.08, { type: 'triangle', gain: 0.58, filterFreq: 3600 });
+          scheduleTone(ctx, t, freq * 1.5, 0.075, { type: 'square', gain: 0.22, filterFreq: 3000 });
+        }
+      }
+    },
+    'digital-beep': function (ctx, now) {
+      // Crisp digital timer 4-beep cadence repeated twice
+      var groups = [0, 0.86];
+      for (var g = 0; g < groups.length; g++) {
+        for (var i = 0; i < 4; i++) {
+          var t = now + groups[g] + i * 0.16;
+          scheduleTone(ctx, t, 2093.0, 0.095, { type: 'square', gain: 0.34, attack: 0.005, filterFreq: 4400 });
+          scheduleTone(ctx, t, 1046.5, 0.095, { type: 'sine', gain: 0.32, attack: 0.005 });
+        }
+      }
+    },
+    'bell-chime': function (ctx, now) {
+      // Resonant metallic desk bell strikes
+      var strikes = [0, 0.72];
+      var partials = [
+        { ratio: 1, gain: 0.5, dur: 1.05 },
+        { ratio: 2.0, gain: 0.28, dur: 0.78 },
+        { ratio: 2.76, gain: 0.18, dur: 0.52 },
+        { ratio: 4.07, gain: 0.1, dur: 0.32 }
+      ];
+      for (var s = 0; s < strikes.length; s++) {
+        var t = now + strikes[s];
+        for (var p = 0; p < partials.length; p++) {
+          scheduleTone(ctx, t, 1046.5 * partials[p].ratio, partials[p].dur, {
+            type: 'sine',
+            gain: partials[p].gain,
+            attack: 0.004
+          });
+        }
+      }
+    },
+    'zen-gong': function (ctx, now) {
+      // Warm deep singing bowl / gong swell
+      var harmonics = [
+        { freq: 220.0, gain: 0.52, dur: 1.65 },
+        { freq: 330.0, gain: 0.32, dur: 1.45 },
+        { freq: 440.0, gain: 0.36, dur: 1.35 },
+        { freq: 659.25, gain: 0.22, dur: 1.15 },
+        { freq: 880.0, gain: 0.14, dur: 0.9 }
+      ];
+      for (var i = 0; i < harmonics.length; i++) {
+        scheduleTone(ctx, now, harmonics[i].freq, harmonics[i].dur, {
+          type: 'sine',
+          gain: harmonics[i].gain,
+          attack: 0.035
+        });
+      }
+    },
+    'marimba-rise': function (ctx, now) {
+      // Bright percussive ascending melody
+      var notes = [523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51];
       for (var i = 0; i < notes.length; i++) {
-        var osc = ctx.createOscillator();
-        var gain = ctx.createGain();
-        var startAt = now + i * 0.14;
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(notes[i], startAt);
-        gain.gain.setValueAtTime(0.0001, startAt);
-        gain.gain.exponentialRampToValueAtTime(0.14, startAt + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 0.55);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(startAt);
-        osc.stop(startAt + 0.6);
+        var t = now + i * 0.15;
+        var dur = i === notes.length - 1 ? 0.65 : 0.28;
+        scheduleTone(ctx, t, notes[i], dur, { type: 'triangle', gain: 0.52, attack: 0.005 });
+        scheduleTone(ctx, t, notes[i] * 2, dur * 0.55, { type: 'sine', gain: 0.18, attack: 0.005 });
+      }
+    },
+    'radar-pulse': function (ctx, now) {
+      // Modern escalating radar chime repeated twice
+      var waves = [0, 0.85];
+      var steps = [587.33, 783.99, 1174.66];
+      for (var w = 0; w < waves.length; w++) {
+        for (var i = 0; i < steps.length; i++) {
+          var t = now + waves[w] + i * 0.18;
+          scheduleTone(ctx, t, steps[i], 0.22, {
+            type: 'sawtooth',
+            gain: 0.34,
+            attack: 0.01,
+            filterFreq: 2600,
+            endFreq: steps[i] * 1.03
+          });
+          scheduleTone(ctx, t, steps[i] * 0.5, 0.22, { type: 'triangle', gain: 0.35, attack: 0.01 });
+        }
+      }
+    }
+  };
+
+  function playAlarmCycle(soundId, generation) {
+    try {
+      var ctx = ensureAudioGraph();
+      if (!ctx) return;
+      var id = VALID_ALARM_SOUNDS.indexOf(soundId) !== -1 ? soundId : DEFAULT_ALARM_SOUND;
+      var builder = ALARM_PATTERN_BUILDERS[id] || ALARM_PATTERN_BUILDERS[DEFAULT_ALARM_SOUND];
+
+      var trigger = function () {
+        if (generation !== alarmPlaybackGeneration) return;
+        try {
+          if (masterGain && ctx) {
+            masterGain.gain.setValueAtTime(getEffectiveVolumeGain(), ctx.currentTime);
+          }
+          builder(ctx, ctx.currentTime + 0.02);
+        } catch (_) {}
+      };
+
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        Promise.resolve(ctx.resume()).then(trigger).catch(function () {});
+      } else {
+        trigger();
       }
     } catch (_) {
       // Safe no-op in headless or restricted audio environments
     }
+  }
+
+  function renderAlarmUI() {
+    if (dom.timerCard) {
+      dom.timerCard.classList.toggle('is-ringing', state.alarmRinging);
+    }
+    if (dom.completionBanner) {
+      dom.completionBanner.classList.toggle('is-ringing', state.alarmRinging);
+    }
+    if (dom.stopAlarmBtn) {
+      dom.stopAlarmBtn.hidden = !state.alarmRinging;
+    }
+    if (dom.alarmSelect && dom.alarmSelect.value !== state.alarmSound) {
+      dom.alarmSelect.value = state.alarmSound;
+    }
+    if (dom.alarmVolumeSlider && Number(dom.alarmVolumeSlider.value) !== state.alarmVolume) {
+      dom.alarmVolumeSlider.value = String(state.alarmVolume);
+    }
+    if (dom.volumeValue) {
+      dom.volumeValue.textContent = state.alarmVolume + '%';
+    }
+    if (dom.loopAlarmToggle) {
+      dom.loopAlarmToggle.checked = state.loopAlarm;
+    }
+    if (dom.previewAlarmBtn) {
+      var activePlay = state.alarmPreviewing || state.alarmRinging;
+      dom.previewAlarmBtn.textContent = activePlay ? 'Stop' : 'Preview';
+      dom.previewAlarmBtn.classList.toggle('is-playing', activePlay);
+      dom.previewAlarmBtn.setAttribute(
+        'aria-label',
+        activePlay ? 'Stop alarm sound' : 'Preview selected alarm ringtone'
+      );
+    }
+  }
+
+  function stopAlarm() {
+    alarmPlaybackGeneration += 1;
+    if (alarmIntervalId !== null) {
+      window.clearInterval(alarmIntervalId);
+      alarmIntervalId = null;
+    }
+    if (alarmPreviewTimeoutId !== null) {
+      window.clearTimeout(alarmPreviewTimeoutId);
+      alarmPreviewTimeoutId = null;
+    }
+    stopActiveAudioNodes();
+    state.alarmRinging = false;
+    state.alarmPreviewing = false;
+    renderAlarmUI();
+  }
+
+  function startAlarm() {
+    if (state.muted) return;
+    stopAlarm();
+    var generation = alarmPlaybackGeneration;
+    state.alarmRinging = true;
+    state.alarmPreviewing = false;
+    renderAlarmUI();
+
+    var cyclesPlayed = 1;
+    playAlarmCycle(state.alarmSound, generation);
+
+    alarmIntervalId = window.setInterval(function () {
+      if (generation !== alarmPlaybackGeneration || state.muted) {
+        stopAlarm();
+        return;
+      }
+      if (!state.loopAlarm && cyclesPlayed >= ALARM_MAX_CYCLES) {
+        stopAlarm();
+        return;
+      }
+      cyclesPlayed += 1;
+      playAlarmCycle(state.alarmSound, generation);
+    }, ALARM_CYCLE_INTERVAL_MS);
+  }
+
+  function previewSelectedAlarm() {
+    if (state.alarmPreviewing || state.alarmRinging) {
+      stopAlarm();
+      return;
+    }
+    stopAlarm();
+    var generation = alarmPlaybackGeneration;
+    state.alarmPreviewing = true;
+    renderAlarmUI();
+    playAlarmCycle(state.alarmSound, generation);
+
+    alarmPreviewTimeoutId = window.setTimeout(function () {
+      if (generation === alarmPlaybackGeneration) {
+        state.alarmPreviewing = false;
+        alarmPreviewTimeoutId = null;
+        renderAlarmUI();
+      }
+    }, 1800);
   }
 
   function sendNotification(finishedPhase) {
@@ -332,8 +642,11 @@
     }
   }
 
-  function startTimer() {
+  function startTimer(preserveAlarm) {
     unlockAudio();
+    if (!preserveAlarm) {
+      stopAlarm();
+    }
     if (state.status === 'running') return;
     stopInterval();
     if (state.status === 'idle' && state.phase === 'focus' && state.cyclePosition >= 4) {
@@ -374,6 +687,7 @@
   }
 
   function resetTimer() {
+    stopAlarm();
     stopInterval();
     state.status = 'idle';
     state.endTimeMs = null;
@@ -385,6 +699,7 @@
 
   function selectPreset(newPreset) {
     if (VALID_PRESETS.indexOf(newPreset) === -1) return;
+    stopAlarm();
     stopInterval();
     state.presetMinutes = newPreset;
     state.phase = 'focus';
@@ -399,6 +714,7 @@
 
   function switchPhase(targetPhase) {
     if (VALID_PHASES.indexOf(targetPhase) === -1) return;
+    stopAlarm();
     stopInterval();
     state.phase = targetPhase;
     state.status = 'idle';
@@ -445,7 +761,7 @@
         state.cyclePosition = state.cyclePosition >= 4 ? 1 : state.cyclePosition + 1;
       }
 
-      playChime(false);
+      startAlarm();
       sendNotification(finishedPhase);
 
       var nextPhase = finishedPhase === 'focus' ? 'break' : 'focus';
@@ -463,7 +779,7 @@
       saveState();
 
       if (state.autoStartNext) {
-        startTimer();
+        startTimer(true);
       } else {
         render();
       }
@@ -709,6 +1025,7 @@
       if (dom.soundOffIcon) dom.soundOffIcon.hidden = !state.muted;
     }
 
+    renderAlarmUI();
     updateNotificationButton();
     renderTimerOnly();
     renderDistractions();
@@ -802,8 +1119,13 @@
     });
   }
 
+  if (dom.stopAlarmBtn) {
+    dom.stopAlarmBtn.addEventListener('click', stopAlarm);
+  }
+
   if (dom.dismissBannerBtn) {
     dom.dismissBannerBtn.addEventListener('click', function () {
+      stopAlarm();
       state.completionBanner = '';
       render();
     });
@@ -884,14 +1206,56 @@
   if (dom.muteBtn) {
     dom.muteBtn.addEventListener('click', function () {
       state.muted = !state.muted;
+      if (state.muted) {
+        stopAlarm();
+      }
       saveState();
       render();
     });
   }
 
   if (dom.testChimeBtn) {
-    dom.testChimeBtn.addEventListener('click', function () {
-      playChime(true);
+    dom.testChimeBtn.addEventListener('click', previewSelectedAlarm);
+  }
+
+  if (dom.previewAlarmBtn) {
+    dom.previewAlarmBtn.addEventListener('click', previewSelectedAlarm);
+  }
+
+  if (dom.alarmSelect) {
+    dom.alarmSelect.addEventListener('change', function () {
+      var chosen = this.value;
+      if (VALID_ALARM_SOUNDS.indexOf(chosen) === -1) return;
+      state.alarmSound = chosen;
+      saveState();
+      if (state.alarmPreviewing || state.alarmRinging) {
+        stopAlarm();
+      }
+      previewSelectedAlarm();
+    });
+  }
+
+  if (dom.alarmVolumeSlider) {
+    dom.alarmVolumeSlider.addEventListener('input', function () {
+      var vol = Math.min(100, Math.max(10, Math.round(Number(this.value) / 5) * 5));
+      if (!isFinite(vol)) return;
+      state.alarmVolume = vol;
+      if (dom.volumeValue) {
+        dom.volumeValue.textContent = vol + '%';
+      }
+      if (masterGain && audioCtx) {
+        try {
+          masterGain.gain.setValueAtTime(getEffectiveVolumeGain(), audioCtx.currentTime);
+        } catch (_) {}
+      }
+      saveState();
+    });
+  }
+
+  if (dom.loopAlarmToggle) {
+    dom.loopAlarmToggle.addEventListener('change', function () {
+      state.loopAlarm = Boolean(this.checked);
+      saveState();
     });
   }
 
@@ -982,6 +1346,11 @@
     }
 
     var key = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+    if (e.key === 'Escape' && (state.alarmRinging || state.alarmPreviewing)) {
+      e.preventDefault();
+      stopAlarm();
+      return;
+    }
     if (key === 'r') {
       resetTimer();
     } else if (key === 'p') {
@@ -996,6 +1365,9 @@
       selectPreset(90);
     } else if (key === 'm') {
       state.muted = !state.muted;
+      if (state.muted) {
+        stopAlarm();
+      }
       saveState();
       render();
     } else if (e.key === '?') {
